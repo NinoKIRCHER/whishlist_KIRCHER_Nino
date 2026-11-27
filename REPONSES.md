@@ -125,3 +125,32 @@ select * from `games` where `featured` = ?
 
 **Question 9** (`Paginator::resolveCurrentPage` → `Builder::paginate` → `Query\Builder::forPage` → `LengthAwarePaginator`)
 Lorsque le navigateur demande `?page=2`, `Builder::paginate()` lit le numéro de page via `Paginator::resolveCurrentPage()`, puis exécute une première requête `select count(*)` pour connaître le total d'éléments. Il applique ensuite `forPage(2, 5)` pour n'extraire que les lignes de cette page via `LIMIT` et `OFFSET`, et emballe les résultats dans un objet `LengthAwarePaginator`. Enfin, dans la vue Blade, l'appel à `$games->links()` génère le HTML des liens de navigation entre les pages.
+
+## Séance 5 — Sous le capot
+
+### C1 — Qui refuse la requête sans jeton ?
+
+**Chemin :** `Illuminate/Foundation/Http/Middleware/VerifyCsrfToken.php` → méthodes `handle()`, `isReading()`, `tokensMatch()`, `getTokenFromRequest()`
+
+- **Conditions qui laissent passer une requête :** Dans `handle()`, Laravel laisse passer la requête sans vérifier le jeton si la méthode HTTP est en lecture seule (`isReading($request)`), si l'application tourne en environnement de tests unitaires (`runningUnitTests()`), si l'URI figure dans `$except` (`inExceptArray($request)`), ou si `tokensMatch($request)` renvoie `true`.
+- **Pourquoi un `GET` n'est-il jamais vérifié ?** La méthode `isReading($request)` vérifie `in_array($request->method(), ['HEAD', 'GET', 'OPTIONS'])`. Ces verbes étant censés être idempotents (sans écriture ni modification en base), ils sont exemptés de contrôle CSRF.
+- **D'où vient le jeton auquel `_token` est comparé ?** `getTokenFromRequest($request)` récupère le jeton envoyé (`_token` dans le formulaire ou en-tête `X-CSRF-TOKEN`) et `tokensMatch()` le compare via `hash_equals()` au jeton stocké dans la session de l'utilisateur (`$request->session()->token()`).
+
+---
+
+### C2 — Comment `_method=PUT` devient un PUT ?
+
+**Chemin :** `vendor/symfony/http-foundation/Request.php` → méthodes `getMethod()`, `enableHttpMethodParameterOverride()`
+
+- **À quelle condition le champ `_method` est-il pris en compte ?** Dans `getMethod()`, lorsque la méthode HTTP réelle de la requête est `POST` (`'POST' === $this->method`) et que la surcharge est activée (`self::$httpMethodParameterOverride`, activée par défaut au démarrage de Laravel), Symfony lit le paramètre `_method` dans la requête (`$this->request->get('_method')`) ou l'en-tête `X-HTTP-METHOD-OVERRIDE` et le valide parmi les verbes autorisés (`PUT`, `DELETE`, `PATCH`, etc.).
+- **Que se passerait-il avec un `GET` portant `_method=DELETE` ?** Rien : le bloc `if ('POST' === $this->method)` n'est exécuté que si la requête initiale est un `POST`. Sur une requête `GET`, le paramètre `_method` est totalement ignoré et la méthode reste `GET`.
+
+---
+
+### C3 — Comment `{game}` devient un `Game` ?
+
+**Chemin :** `Illuminate/Routing/ImplicitRouteBinding.php` → méthode `resolveForRoute()` ; `Illuminate/Database/Eloquent/Model.php` → méthodes `resolveRouteBinding()`, `resolveRouteBindingQuery()`
+
+- **Comment Laravel sait-il que le paramètre est un modèle ?** Dans `ImplicitRouteBinding::resolveForRoute()`, Laravel inspecte les paramètres typés de la méthode du contrôleur (`$route->signatureParameters(['subClass' => UrlRoutable::class])`). Comme `Model` implémente l'interface `UrlRoutable`, il repère que `$game` attend une instance de `App\Models\Game`.
+- **Quelle méthode du modèle charge l'enregistrement ?** Laravel appelle `$instance->resolveRouteBinding($parameterValue, $route->bindingFieldFor($parameterName))` sur le modèle, qui exécute la requête via `resolveRouteBindingQuery()` puis `->first()`.
+- **Quelle exception produit la 404 ?** Si aucun enregistrement ne correspond en base (`! $model`), `ImplicitRouteBinding` lève `(new ModelNotFoundException)->setModel(get_class($instance), [$parameterValue])`, que le gestionnaire d'exceptions de Laravel convertit automatiquement en réponse HTTP **404 Not Found**.

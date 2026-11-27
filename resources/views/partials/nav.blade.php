@@ -3,10 +3,20 @@
         <a href="{{ route('home') }}" class="btn btn-ghost text-xl font-bold">WishFlix</a>
     </div>
     <nav class="flex-none gap-2">
-        <ul class="menu menu-horizontal px-1">
+        <ul class="menu menu-horizontal px-1 items-center gap-1">
             <li>
                 <a href="{{ route('home') }}" class="{{ request()->routeIs('home') ? 'wishflix-shell__link--active' : '' }}">
                     Accueil
+                </a>
+            </li>
+            <li>
+                <a href="{{ route('categories.index') }}" class="{{ request()->routeIs('categories.*') ? 'wishflix-shell__link--active' : '' }}">
+                    Catégories
+                </a>
+            </li>
+            <li>
+                <a href="{{ route('platforms.index') }}" class="{{ request()->routeIs('platforms.*') ? 'wishflix-shell__link--active' : '' }}">
+                    Plateformes
                 </a>
             </li>
             <li>
@@ -14,6 +24,9 @@
                     Wishlist
                     <span class="badge badge-sm badge-primary">0</span>
                 </a>
+            </li>
+            <li>
+                <a href="{{ route('games.create') }}" class="btn btn-sm btn-primary btn-outline">Nouveau jeu</a>
             </li>
             <li>
                 <a href="{{ route('login') }}" class="btn btn-sm btn-outline {{ request()->routeIs('login') ? 'wishflix-shell__link--active' : '' }}">

@@ -14,6 +14,20 @@
     @include('partials.nav')
 
     <main class="flex-grow">
+        <div class="container mx-auto px-6">
+            @if (session('success'))
+                <div role="alert" class="alert alert-success my-4">
+                    <span>{{ session('success') }}</span>
+                </div>
+            @endif
+
+            @if (session('error'))
+                <div role="alert" class="alert alert-error my-4">
+                    <span>{{ session('error') }}</span>
+                </div>
+            @endif
+        </div>
+
         @yield('content')
     </main>
 
