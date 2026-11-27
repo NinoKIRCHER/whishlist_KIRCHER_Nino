@@ -65,3 +65,63 @@ Avec 20 jeux, il y aura **21 requêtes SQL** (1 pour récupérer les 20 jeux + 2
 
 **Question 19** (`Model::__get` → `HasAttributes::getAttribute` → `getRelationValue` → `getRelationshipFromMethod`)
 Quand la vue lit `$game->category`, PHP passe par `__get('category')` qui appelle `getAttribute('category')`. Comme `'category'` n'est pas dans `$this->attributes`, Eloquent appelle `getRelationValue` puis `getRelationshipFromMethod`, qui exécute `Game::category()`. Eloquent lance ensuite la requête SQL via `$relation->getResults()`, stocke l'objet `Category` en mémoire dans `$this->relations['category']` avec `setRelation()`, et le renvoie pour afficher `->name`.
+
+## Séance 4 — N+1
+
+### Mesure AVANT (`with('category')` absent)
+
+- **Nombre de requêtes SQL sur `/` :** 20 requêtes (1 requête pour récupérer le jeu à la une, 1 pour sa catégorie, 1 pour ses plateformes, 1 pour les 6 jeux mieux notés, 1 pour le `count(*)` de pagination, 1 pour les 9 jeux de la page, 1 pour les catégories, puis **13 requêtes répétées** dans les boucles pour charger la catégorie de chaque carte).
+- **Requête répétée :**
+
+```sql
+select * from `categories` where `categories`.`id` = ? limit 1
+```
+
+### Mesure APRÈS (`with('category')` ajouté)
+
+- **Nombre de requêtes SQL sur `/` :** 8 requêtes au total.
+- **Gain constaté :** 12 requêtes éliminées sur la page d'accueil (et un nombre de requêtes désormais constant, même si le catalogue passe à 500 jeux).
+- **Ce que `with('category')` a changé dans le SQL :** Au lieu d'exécuter une requête `SELECT ... WHERE id = ?` à chaque tour de boucle, Eloquent regroupe tous les identifiants de catégories nécessaires et les charge d'un seul coup avec une clause `WHERE categories.id IN (...)`.
+
+---
+
+## Séance 4 — Sous le capot
+
+### C1 — D'où vient `when()`
+
+**Question 1** (`Illuminate/Database/Eloquent/Builder.php` → `Illuminate/Database/Concerns/BuildsQueries.php` → `Illuminate/Conditionable/Traits/Conditionable.php` → `when`)
+La classe `Illuminate\Database\Eloquent\Builder` utilise le trait `BuildsQueries`, qui lui-même utilise le trait `Conditionable` (dans `Illuminate/Conditionable/Traits/Conditionable.php`), où est définie la méthode `when`.
+
+**Question 2** (`Illuminate/Conditionable/Traits/Conditionable.php` → `when`)
+Quand la valeur passée est « falsy » (`null`, `false`, chaîne vide `''`), la condition `if ($value)` est fausse et la méthode exécute `return $this;` à la fin : elle renvoie l'instance courante du Query Builder sans l'avoir modifiée, ce qui permet de continuer à chaîner `->orderByDesc(...)` sans erreur.
+
+**Question 3** (`Illuminate/Conditionable/Traits/Conditionable.php` → `when`)
+
+- La closure reçoit **deux arguments** : `$this` (l'instance du Query Builder en cours) et `$value` (la valeur évaluée de la condition).
+- Grâce à l'opérateur `?? $this`, si la closure ne retourne rien (renvoie `null`), `when()` retourne automatiquement `$this` pour préserver le chaînage fluide.
+
+**Question 4** (`Illuminate/Conditionable/Traits/Conditionable.php` → `when`)
+
+- **Prédiction :** `select * from `games`where`featured` = ?` (la condition `rating > 9` est ignorée car la valeur passée à `when` est `null`).
+- **Résultat réel via `toSql()` :**
+
+```sql
+select * from `games` where `featured` = ?
+```
+
+---
+
+### C2 — Comment `paginate()` fabrique les pages
+
+**Question 5** (`Illuminate/Database/Eloquent/Builder.php` → `paginate`)
+
+- `Paginator::resolveCurrentPage($pageName)` : récupère le numéro de la page demandée depuis les paramètres de l'URL (par défaut `?page=`). - `$this->toBase()->getCountForPagination()` : exécute une requête `select count(*)` pour connaître le nombre total d'enregistrements et calculer le nombre total de pages.
+- `$this->forPage($page, $perPage)` : restreint la requête SQL aux seuls résultats de la page courante via `LIMIT` et `OFFSET`.  
+  **Question 6** (`Illuminate/Database/Eloquent/Builder.php` → `paginate`) `Game::paginate(5)` déclenche **2 requêtes SQL** : ``sql select count(*) as aggregate from `games` select * from `games` limit 5 offset 0 ``  
+  **Question 7** (`Illuminate/Database/Query/Builder.php` → `forPage`) Pour `?page=3` avec `5` éléments par page, `forPage(3, 5)` calcule `offset = (3 - 1) * 5 = 10` et produit les clauses SQL `limit 5 offset 10`.  
+  **Question 8** (`Illuminate/Database/Eloquent/Builder.php` → `paginate` / `LengthAwarePaginator`) Sur la base actuelle (26 jeux) avec `Game::paginate(5)` : - `$p->total()` → `26`
+- `$p->currentPage()` → `1` - `$p->lastPage()` → `6`
+- `$p->perPage()` → `5` - `get_class($p)` → `Illuminate\Pagination\LengthAwarePaginator`
+
+**Question 9** (`Paginator::resolveCurrentPage` → `Builder::paginate` → `Query\Builder::forPage` → `LengthAwarePaginator`)
+Lorsque le navigateur demande `?page=2`, `Builder::paginate()` lit le numéro de page via `Paginator::resolveCurrentPage()`, puis exécute une première requête `select count(*)` pour connaître le total d'éléments. Il applique ensuite `forPage(2, 5)` pour n'extraire que les lignes de cette page via `LIMIT` et `OFFSET`, et emballe les résultats dans un objet `LengthAwarePaginator`. Enfin, dans la vue Blade, l'appel à `$games->links()` génère le HTML des liens de navigation entre les pages.
