@@ -46,7 +46,7 @@
 
     <div class="wish-home__grid">
         @foreach ($topRated as $game)
-            @include('partials.game-card', ['game' => $game])
+            @include('partials.game-card', ['game' => $game, 'wishlistIds' => $wishlistIds])
         @endforeach
     </div>
 </section>

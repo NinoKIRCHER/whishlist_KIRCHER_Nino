@@ -32,11 +32,14 @@ class GameController extends Controller
             ->limit(6)
             ->get();
 
+        $wishlistIds = $request->user()?->wishlist()->pluck('games.id')->all() ?? [];
+
         return view('home', [
             'games' => $games,
             'categories' => Category::withCount('games')->get(),
             'featured' => $featured,
             'topRated' => $topRated,
+            'wishlistIds' => $wishlistIds,
         ]);
     }
 

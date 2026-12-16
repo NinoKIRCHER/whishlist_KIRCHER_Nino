@@ -44,17 +44,32 @@
             </div>
 
             <div class="pt-4 border-t border-base-300 wish-detail__actions">
-                <button class="btn btn-primary w-full">Ajouter à ma wishlist</button>
+                @auth
+                    <div class="flex flex-wrap items-center gap-3">
+                        @if (Auth::user()->wishlist->contains($gameDetails))
+                            <span class="badge badge-success">Dans votre wishlist</span>
+                        @else
+                            <form method="POST" action="{{ route('wishlist.store', $gameDetails) }}">
+                                @csrf
+                                <button type="submit" class="btn btn-secondary">Ajouter à ma wishlist</button>
+                            </form>
+                        @endif
 
-                <div class="flex gap-2 my-4">
-                    <a href="{{ route('games.edit', $gameDetails) }}" class="btn btn-sm btn-outline">Modifier</a>
+                        <a href="{{ route('wishlist') }}" class="btn btn-ghost btn-sm">Voir ma wishlist</a>
+                    </div>
+                @endauth
 
-                    <form method="POST" action="{{ route('games.destroy', $gameDetails) }}">
-                        @csrf
-                        @method('DELETE')
-                        <button type="submit" class="btn btn-sm btn-error">Supprimer</button>
-                    </form>
-                </div>
+                @can('admin')
+                    <div class="flex gap-2 my-4">
+                        <a href="{{ route('games.edit', $gameDetails) }}" class="btn btn-sm btn-outline">Modifier</a>
+
+                        <form method="POST" action="{{ route('games.destroy', $gameDetails) }}">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="btn btn-sm btn-error">Supprimer</button>
+                        </form>
+                    </div>
+                @endcan
             </div>
         </div>
     </div>

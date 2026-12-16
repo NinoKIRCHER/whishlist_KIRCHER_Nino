@@ -13,7 +13,37 @@
             <span class="badge badge-secondary shrink-0">{{ $game->rating }}/10</span>
         </div>
         <p class="text-sm opacity-75">{{ $game->category->name }} ({{ $game->release_year }})</p>
-        <div class="card-actions justify-end mt-4">
+
+        @if ($inWishlist ?? false)
+            <div class="flex gap-1 flex-wrap mt-1">
+                @foreach ($game->platforms as $platform)
+                    <span class="badge badge-outline badge-xs">{{ $platform->name }}</span>
+                @endforeach
+            </div>
+        @endif
+
+        <div class="card-actions justify-between items-center mt-4">
+            @auth
+                @if ($inWishlist ?? false)
+                    <form method="POST" action="{{ route('wishlist.destroy', $game) }}">
+                        @csrf
+                        @method('DELETE')
+                        <button type="submit" class="btn btn-sm btn-secondary">Retirer</button>
+                    </form>
+                @else
+                    @if (in_array($game->id, $wishlistIds ?? []))
+                        <span class="badge badge-success badge-sm">Dans ma wishlist</span>
+                    @else
+                        <form method="POST" action="{{ route('wishlist.store', $game) }}">
+                            @csrf
+                            <button type="submit" class="btn btn-sm btn-outline">Ajouter</button>
+                        </form>
+                    @endif
+                @endif
+            @else
+                <span></span>
+            @endauth
+
             <a href="{{ route('games.show', $game->id) }}" class="btn btn-sm btn-primary">Details</a>
         </div>
     </div>
