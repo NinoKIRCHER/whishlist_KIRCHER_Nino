@@ -154,3 +154,34 @@ Lorsque le navigateur demande `?page=2`, `Builder::paginate()` lit le numéro de
 - **Comment Laravel sait-il que le paramètre est un modèle ?** Dans `ImplicitRouteBinding::resolveForRoute()`, Laravel inspecte les paramètres typés de la méthode du contrôleur (`$route->signatureParameters(['subClass' => UrlRoutable::class])`). Comme `Model` implémente l'interface `UrlRoutable`, il repère que `$game` attend une instance de `App\Models\Game`.
 - **Quelle méthode du modèle charge l'enregistrement ?** Laravel appelle `$instance->resolveRouteBinding($parameterValue, $route->bindingFieldFor($parameterName))` sur le modèle, qui exécute la requête via `resolveRouteBindingQuery()` puis `->first()`.
 - **Quelle exception produit la 404 ?** Si aucun enregistrement ne correspond en base (`! $model`), `ImplicitRouteBinding` lève `(new ModelNotFoundException)->setModel(get_class($instance), [$parameterValue])`, que le gestionnaire d'exceptions de Laravel convertit automatiquement en réponse HTTP **404 Not Found**.
+
+## Séance 6 — Sous le capot
+
+### C1 — Qui vous renvoie vers `/login` ?
+
+**Chemin :** `Illuminate/Auth/Middleware/Authenticate.php` → méthodes `handle()`, `authenticate()`, `unauthenticated()` ; `Illuminate/Foundation/Exceptions/Handler.php` → méthode `unauthenticated()`
+
+- **Exception levée par le middleware :** Lorsque aucun guard ne parvient à authentifier l'utilisateur, `Authenticate::unauthenticated()` lève une `Illuminate\Auth\AuthenticationException` (en lui passant la liste des `$guards` et l'URL de redirection obtenue via `redirectTo($request)`).
+- **Transformation en redirection :** C'est le gestionnaire d'exceptions `Handler::unauthenticated()` qui intercepte cette exception et retourne `redirect()->guest($exception->redirectTo($request) ?? route('login'))`.
+- **Pourquoi la route doit s'appeler `login` :** Par défaut, si aucune URL personnalisée n'est définie dans `Authenticate::redirectTo()`, le repli (`??`) appelle `route('login')` pour résoudre l'URL de connexion. Si aucune route ne porte le nom `login`, Laravel lève une `RouteNotFoundException`.
+- **Requête attendant du JSON :** Dans `Handler::unauthenticated()`, la condition `$this->shouldReturnJson($request, $exception)` est vraie (en-tête `Accept: application/json`), et Laravel renvoie directement une réponse HTTP **401 Unauthorized** au format JSON (`response()->json(['message' => $exception->getMessage()], 401)`).
+
+---
+
+### C2 — Comment `Auth::attempt()` vérifie le mot de passe ?
+
+**Chemin :** `Illuminate/Auth/SessionGuard.php` → méthodes `attempt()`, `hasValidCredentials()`, `login()` ; `Illuminate/Auth/EloquentUserProvider.php` → méthodes `retrieveByCredentials()`, `validateCredentials()`
+
+- **Ordre de vérification :** `SessionGuard::attempt()` commence par chercher l'utilisateur en base via `$this->provider->retrieveByCredentials($credentials)` (qui filtre sur tous les champs sauf `password`). Ce n'est qu'une fois l'utilisateur trouvé qu'il appelle `hasValidCredentials($user, $credentials)`, qui délègue à `EloquentUserProvider::validateCredentials()`.
+- **Méthode qui compare la saisie à l'empreinte :** `EloquentUserProvider::validateCredentials()` appelle `$this->hasher->check($plain, $user->getAuthPassword())`, qui utilise l'algorithme de hachage configuré (Bcrypt/Argon2) pour vérifier le mot de passe en clair contre le hash stocké en base.
+- **Action en cas de succès :** Si `hasValidCredentials()` renvoie `true`, `attempt()` appelle `$this->login($user, $remember)` pour enregistrer l'identifiant de l'utilisateur dans la session (et créer le cookie _remember me_ si demandé), déclenche l'événement `Validated`/`Login`, et retourne `true`.
+
+---
+
+### C3 — Où la valeur liée quitte-t-elle le SQL ?
+
+**Chemin :** `Illuminate/Database/Connection.php` → méthodes `select()`, `bindValues()`, `prepareBindings()`
+
+- **Envoi du texte SQL vs valeurs :** Dans `Connection::select()`, le texte de la requête contenant les marqueurs `?` est d'abord envoyé seul au moteur de base de données via `$statement = $this->getPdoForSelect($useReadPdo)->prepare($query)`. Les valeurs sont ensuite transmises séparément via `$this->bindValues($statement, $this->prepareBindings($bindings))`, avant l'exécution finale `$statement->execute()`.
+- **Classe PHP qui fait le travail :** C'est la classe native de PHP **`PDOStatement`** (via sa méthode `$statement->bindValue(...)` appelée dans la boucle de `Connection::bindValues()`).
+- **Pourquoi une apostrophe ne peut plus fermer la chaîne SQL :** Avec `prepare()`, le SGBD a déjà analysé et compilé l'arbre syntaxique de la requête SQL avant même de recevoir les paramètres. Les valeurs liées via `bindValue()` sont traitées strictement comme des données littérales typées (`PDO::PARAM_STR`, `PDO::PARAM_INT`, etc.) et ne sont jamais réinterprétées comme du code SQL.
