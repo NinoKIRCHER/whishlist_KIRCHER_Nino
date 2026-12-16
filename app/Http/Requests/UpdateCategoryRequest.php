@@ -9,8 +9,9 @@ class UpdateCategoryRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return $this->user()->can('admin');
     }
+
 
     public function rules(): array
     {
